@@ -1,0 +1,13 @@
+{
+  "name": "medical3d-workflow-demo",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "audit": "python3 scripts/audit_project.py",
+    "test": "python3 -m unittest discover -s tests -p 'test*.py'",
+    "workflow": "python3 run_reproducible_workflow.py"
+  },
+  "dependencies": {
+    "@larksuite/cli": "^1.0.29"
+  }
+}

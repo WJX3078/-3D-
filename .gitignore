@@ -1,4 +1,11 @@
-# Python
+.DS_Store
+__MACOSX/
+
+# Local Python and Node environments
+.venv/
+.venv-1/
+venv/
+env/
 __pycache__/
 *.py[cod]
 *.pyo
@@ -7,58 +14,72 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+node_modules/
+sam2-weight_map/demo/frontend/node_modules/
 
-# Virtual environments
-.venv/
-.venv-1/
-venv/
-env/
+# Heavy external assets. Keep checksums and restore instructions in docs instead.
+*.pt
+*.pth
+*.ckpt
+*.zip
+CT图像/
+FUNSR/
+ZHANG JING RTKA/
+predictions/
+sam2-weight_map/checkpoints/*.pt
+*.ply
 
-# Local outputs and generated artifacts
-outputs/*
-!outputs/.gitkeep
+# Upstream SAM2 examples/training assets are not needed for this deliverable demo.
+sam2-weight_map/demo/data/gallery/*.mp4
+sam2-weight_map/notebooks/
+sam2-weight_map/sav_dataset/
+sam2-weight_map/scripts/
+sam2-weight_map/testing/
+sam2-weight_map/tools/
+sam2-weight_map/training/
+
+# Local prototypes, temporary segmentation views, and large reference media.
 camera_params.json
 current_view.png
 mask.png
 segmented_pointcloud_*.pcd
 segmented_pointcloud_*.ply
 *.npz
-
-# Medical/raw data. Do not commit patient data to a public repository.
-ZHANG JING RTKA/
-CT图像/
-CT图像.zip
-predictions/
-data/raw/
-data/ct_slices/
-data/dicom/
-data/pointclouds/
-
-# Large media and reference files
 论文/
 PPT备选图片/
 *.pdf
 *.mp4
 *.avi
 *.mov
-
-# External repositories and downloaded tools.
-# Keep setup instructions in docs instead of committing nested repos.
-BiomedCLIP_data_pipeline-main/
-MedCLIP-main/
-semantic-segmentation-editor-master/
-sse-editor/
-FUNSR/
-
-# Legacy local prototypes kept on disk but not part of the clean GitHub package.
+!sam2-weight_map/demo/frontend/src/assets/videos/sam2_720px_dark.mp4
 制作的网页/
 标注工具/
-支持手动划分修改的操作/
-PROJECT_STATUS.md
-PIPELINE_README.md
 
-# OS/editor
-.DS_Store
-Thumbs.db
-.idea/
-.vscode/
+# Generated workflow and presentation outputs
+output/
+output_ct/
+output_ct_light/
+outputs/
+optimized_videos/
+data/raw/
+data/ct_slices/
+data/dicom/
+data/pointclouds/
+sam2-weight_map/demo/frontend/dist/
+sam2-weight_map/demo/data/posters/
+
+# Local logs and unrelated message exports
+log/
+*.log
+today_messages.json
+p2p_messages.json
+my_messages.json
+at_me_messages.json
+today_at_me.json
+today_p2p.json
+all_relevant_messages.txt
+simplified_messages.txt
+parse_messages.js
+lark_cli_intro.md
+skills/
+skills-lock.json
