@@ -45,6 +45,7 @@ EXTRA_PACKAGES = {
         "dataclasses-json>=0.6.7",
         "eva-decord>=0.6.1",
         "gunicorn>=23.0.0",
+        "waitress>=3.0.0,<4",
         "imagesize>=1.4.1",
         "pycocotools>=2.0.8",
         "strawberry-graphql>=0.243.0",

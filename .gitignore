@@ -14,6 +14,7 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.superpowers/
 node_modules/
 sam2-weight_map/demo/frontend/node_modules/
 
@@ -22,6 +23,9 @@ sam2-weight_map/demo/frontend/node_modules/
 *.pth
 *.ckpt
 *.zip
+*.z[0-9][0-9]
+*.zip.part_*
+medical3d_wechat_*_parts_*/
 CT图像/
 FUNSR/
 ZHANG JING RTKA/
@@ -30,7 +34,6 @@ sam2-weight_map/checkpoints/*.pt
 *.ply
 
 # Upstream SAM2 examples/training assets are not needed for this deliverable demo.
-sam2-weight_map/demo/data/gallery/*.mp4
 sam2-weight_map/notebooks/
 sam2-weight_map/sav_dataset/
 sam2-weight_map/scripts/
@@ -66,7 +69,6 @@ data/ct_slices/
 data/dicom/
 data/pointclouds/
 sam2-weight_map/demo/frontend/dist/
-sam2-weight_map/demo/data/posters/
 
 # Local logs and unrelated message exports
 log/
@@ -83,3 +85,7 @@ parse_messages.js
 lark_cli_intro.md
 skills/
 skills-lock.json
+
+# Required interview-demo assets. Checkpoints are stored through Git LFS.
+!sam2-weight_map/checkpoints/checkpoint_390.pt
+!sam2-weight_map/checkpoints/checkpoint_400.pt

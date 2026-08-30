@@ -3,10 +3,13 @@ set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
 BACKEND_PORT="${BACKEND_PORT:-7263}"
+BACKEND_HOST="${BACKEND_HOST:-127.0.0.1}"
 FRONTEND_PORT="${FRONTEND_PORT:-7262}"
 DATA_ROOT="${DATA_ROOT:-$PROJECT_ROOT/CT图像}"
 OUTPUT_ROOT="${OUTPUT_ROOT:-$PROJECT_ROOT/output}"
 CHECKPOINT_PATH="${CHECKPOINT_PATH:-}"
+ACTIVE_CHECKPOINT="${ACTIVE_CHECKPOINT:-390}"
+DICOM_DIR="${DICOM_DIR:-}"
 
 usage() {
     cat <<EOF
@@ -15,16 +18,23 @@ usage() {
 
 Options:
   --backend-port PORT     后端端口，默认 7263
+  --backend-host HOST     后端监听地址，默认 127.0.0.1
   --frontend-port PORT    前端端口，默认 7262
   --data-root DIR         CT PNG 切片目录，默认 ./CT图像
   --checkpoint-path FILE  checkpoint_390.pt 的来源路径
+  --active-checkpoint N   后端加载的训练快照，支持 390 或 400，默认 390
   --output-root DIR       可复现产物输出目录，默认 ./output
+  --dicom-dir DIR         与演示视频逐帧对应的 DICOM 序列，用于导出患者空间 mesh
   -h, --help              显示帮助
 EOF
 }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --backend-host)
+            BACKEND_HOST="$2"
+            shift 2
+            ;;
         --backend-port)
             BACKEND_PORT="$2"
             shift 2
@@ -41,8 +51,16 @@ while [ "$#" -gt 0 ]; do
             CHECKPOINT_PATH="$2"
             shift 2
             ;;
+        --active-checkpoint)
+            ACTIVE_CHECKPOINT="$2"
+            shift 2
+            ;;
         --output-root)
             OUTPUT_ROOT="$2"
+            shift 2
+            ;;
+        --dicom-dir)
+            DICOM_DIR="$2"
             shift 2
             ;;
         -h|--help)
@@ -56,6 +74,16 @@ while [ "$#" -gt 0 ]; do
             ;;
     esac
 done
+
+case "$ACTIVE_CHECKPOINT" in
+    390|400) ;;
+    *)
+        echo "错误: --active-checkpoint 只支持 390 或 400"
+        exit 1
+        ;;
+esac
+
+CHECKPOINT_NAME="checkpoint_${ACTIVE_CHECKPOINT}.pt"
 
 cleanup() {
     if [ -n "${BACKEND_PID:-}" ]; then
@@ -100,6 +128,8 @@ echo "=== 3D 医疗图像分割与重建 - 生产演示 ==="
 echo "Project: $PROJECT_ROOT"
 echo "Data: $DATA_ROOT"
 echo "Output: $OUTPUT_ROOT"
+echo "Active checkpoint: $CHECKPOINT_NAME"
+echo "DICOM: ${DICOM_DIR:-未配置，SAM2 导出使用体素坐标}"
 echo ""
 
 ensure_port_free "$BACKEND_PORT" "backend"
@@ -109,21 +139,48 @@ echo "[1/3] 校验并重建可复现产物"
 python3 "${WORKFLOW_ARGS[@]}"
 
 echo ""
-echo "[2/3] 启动 SAM2 后端: http://localhost:$BACKEND_PORT"
-BACKEND_PORT="$BACKEND_PORT" "$PROJECT_ROOT/start_sam2_backend.sh" &
+echo "[2/3] 启动 SAM2 后端: http://$BACKEND_HOST:$BACKEND_PORT"
+BACKEND_ARGS=(--backend-host "$BACKEND_HOST" --active-checkpoint "$ACTIVE_CHECKPOINT")
+if [ -n "$DICOM_DIR" ]; then
+    BACKEND_ARGS+=(--dicom-dir "$DICOM_DIR")
+fi
+BACKEND_PORT="$BACKEND_PORT" \
+BACKEND_HOST="$BACKEND_HOST" \
+WORKFLOW_MANIFEST_PATH="$OUTPUT_ROOT/workflow_manifest.json" \
+SEGMENTATION_EXPORTS_PATH="$OUTPUT_ROOT/segmentations" \
+"$PROJECT_ROOT/start_sam2_backend.sh" \
+    "${BACKEND_ARGS[@]}" &
 BACKEND_PID="$!"
 
-echo "等待后端健康检查..."
-for _ in $(seq 1 60); do
-    if curl -fsS "http://localhost:$BACKEND_PORT/healthy" >/dev/null 2>&1; then
-        echo "后端已就绪"
+echo "等待后端就绪检查..."
+for _ in $(seq 1 120); do
+    if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
+        echo "错误: 后端进程在就绪前退出"
+        exit 1
+    fi
+    if curl -fsS "http://$BACKEND_HOST:$BACKEND_PORT/ready" >/dev/null 2>&1; then
+        echo "后端已就绪（模型、权重、视频、导出目录、磁盘与依赖均通过）"
         break
     fi
     sleep 1
 done
 
-if ! curl -fsS "http://localhost:$BACKEND_PORT/healthy" >/dev/null 2>&1; then
-    echo "错误: 后端未能在 60 秒内就绪"
+if ! curl -fsS "http://$BACKEND_HOST:$BACKEND_PORT/ready" >/dev/null 2>&1; then
+    echo "错误: 后端未能在 120 秒内就绪"
+    curl -sS "http://$BACKEND_HOST:$BACKEND_PORT/ready" 2>/dev/null | python3 -c '
+import json
+import sys
+
+try:
+    report = json.load(sys.stdin)
+except Exception:
+    print("无法读取后端就绪报告，请查看上方后端日志。")
+    raise SystemExit(0)
+for name, check in report.get("checks", {}).items():
+    if not check.get("ok"):
+        print("- {}: {}".format(name, check.get("message", "failed")))
+        print("  处理: {}".format(check.get("remediation", "inspect backend logs")))
+'
     exit 1
 fi
 

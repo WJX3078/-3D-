@@ -231,6 +231,14 @@ class ReproducibleWorkflowTests(unittest.TestCase):
         self.assertIn("lsof -tiTCP", script)
         self.assertIn("端口已被占用", script)
 
+    def test_start_complete_demo_forwards_output_root_to_interactive_exports(self):
+        script = (PROJECT_ROOT / "start_complete_demo.sh").read_text(encoding="utf-8")
+
+        self.assertIn(
+            'SEGMENTATION_EXPORTS_PATH="$OUTPUT_ROOT/segmentations"',
+            script,
+        )
+
     def test_frontend_references_existing_public_font(self):
         expected_font = "/fonts/Inter-VariableFont_opsz,wght.ttf"
         app_scss = (
@@ -269,7 +277,7 @@ class ReproducibleWorkflowTests(unittest.TestCase):
     def test_requirements_file_documents_python_runtime_dependencies(self):
         requirements = (PROJECT_ROOT / "requirements.txt").read_text(encoding="utf-8")
 
-        for dependency in ["av", "opencv-python", "open3d", "Pillow", "numpy"]:
+        for dependency in ["av", "opencv-python", "open3d", "Pillow", "numpy", "peft"]:
             self.assertIn(dependency, requirements)
 
     def test_project_gitignore_excludes_heavy_generated_and_sensitive_files(self):

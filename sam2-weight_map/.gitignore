@@ -27,3 +27,11 @@ SimpleClick/
 Matting-Anything-2/
 data_LiWanQiang1125/
 ttttt.sh
+
+# Runtime assets required by the reproducible interview demo.
+!checkpoints/checkpoint_390.pt
+!checkpoints/checkpoint_400.pt
+!demo/data/gallery/*.mp4
+!demo/data/posters/**
+!demo/frontend/public/icons/**
+!demo/frontend/src/assets/**

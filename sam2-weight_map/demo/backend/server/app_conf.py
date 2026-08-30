@@ -11,6 +11,44 @@ logger = logging.getLogger(__name__)
 
 APP_ROOT = os.getenv("APP_ROOT", "/opt/sam2")
 
+CHECKPOINTS_PATH = Path(APP_ROOT) / "checkpoints"
+
+SAM2_CHECKPOINT_NAME = Path(
+    os.getenv("SAM2_CHECKPOINT_NAME", "checkpoint_390.pt")
+).name
+
+MODEL_REGISTRY_PATH = Path(
+    os.getenv("MODEL_REGISTRY_PATH", CHECKPOINTS_PATH / "model_registry.json")
+)
+
+WORKFLOW_MANIFEST_PATH = Path(
+    os.getenv(
+        "WORKFLOW_MANIFEST_PATH",
+        Path(APP_ROOT).parent / "output" / "workflow_manifest.json",
+    )
+)
+
+SEGMENTATION_EXPORTS_PATH = Path(
+    os.getenv(
+        "SEGMENTATION_EXPORTS_PATH",
+        Path(os.getenv("DATA_PATH", "/data")) / "exports",
+    )
+)
+
+BACKEND_HOST = os.getenv("BACKEND_HOST", "127.0.0.1")
+MIN_EXPORT_FREE_BYTES = int(os.getenv("MIN_EXPORT_FREE_BYTES", "2147483648"))
+SESSION_TTL_SECONDS = int(os.getenv("SESSION_TTL_SECONDS", "7200"))
+MAX_LIVE_SESSIONS = int(os.getenv("MAX_LIVE_SESSIONS", "3"))
+EXPORT_RETENTION_SECONDS = int(os.getenv("EXPORT_RETENTION_SECONDS", "86400"))
+MAX_RETAINED_EXPORTS = int(os.getenv("MAX_RETAINED_EXPORTS", "10"))
+EXPORT_JOB_RETENTION_SECONDS = int(
+    os.getenv("EXPORT_JOB_RETENTION_SECONDS", "3600")
+)
+MAX_ACTIVE_EXPORT_JOBS = int(os.getenv("MAX_ACTIVE_EXPORT_JOBS", "3"))
+
+_dicom_series_path = os.getenv("DICOM_SERIES_PATH", "").strip()
+DICOM_SERIES_PATH = Path(_dicom_series_path) if _dicom_series_path else None
+
 API_URL = os.getenv("API_URL", "http://localhost:7263")
 
 MODEL_SIZE = os.getenv("MODEL_SIZE", "base_plus")

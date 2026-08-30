@@ -43,6 +43,10 @@ module.exports = {
     },
   },
   rules: {
+    // TypeScript validates these imports; eslint-plugin-import misreads several
+    // type-only exports from StyleX and react-error-boundary in this project.
+    'import/named': 'off',
+    'import/no-named-as-default-member': 'off',
     'no-console': 'warn',
     curly: 'warn',
     'react/jsx-no-useless-fragment': 'warn',

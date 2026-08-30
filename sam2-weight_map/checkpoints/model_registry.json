@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "models": [
+    {
+      "id": "checkpoint-390",
+      "label": "Checkpoint 390",
+      "filename": "checkpoint_390.pt",
+      "snapshot": 390,
+      "role": "default",
+      "architecture": "SAM 2.1 Hiera Large",
+      "adapter": {
+        "type": "PEFT LoRA",
+        "rank": 8
+      },
+      "training": {
+        "trainSteps": 249264,
+        "validationSteps": 0
+      },
+      "sha256": "e8391b8cd93100c9d2238eb87bbccf8f0326394bef0e3b81f96130572011c4fd"
+    },
+    {
+      "id": "checkpoint-400",
+      "label": "Checkpoint 400",
+      "filename": "checkpoint_400.pt",
+      "snapshot": 400,
+      "role": "candidate",
+      "architecture": "SAM 2.1 Hiera Large",
+      "adapter": {
+        "type": "PEFT LoRA",
+        "rank": 8
+      },
+      "training": {
+        "trainSteps": 255658,
+        "validationSteps": 0
+      },
+      "sha256": "7ee67469eb26d8a7ebbd334b7faa12b06fd6b950678b5ebe009a9bf153416f01"
+    }
+  ]
+}

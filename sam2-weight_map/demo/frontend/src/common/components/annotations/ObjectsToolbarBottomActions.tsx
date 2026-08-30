@@ -23,6 +23,7 @@ import {
 } from '@/common/components/toolbar/ToolbarConfig';
 import {streamingStateAtom} from '@/demo/atoms';
 import {useAtomValue} from 'jotai';
+import MedicalExportButton from '@/medical/MedicalExportButton';
 
 type Props = {
   onTabChange: (newIndex: number) => void;
@@ -44,6 +45,7 @@ export default function ObjectsToolbarBottomActions({onTabChange}: Props) {
         onRestart={() => onTabChange(OBJECT_TOOLBAR_INDEX)}
       />
       {isTrackingEnabled && <TrackAndPlayButton />}
+      {streamingState === 'full' && <MedicalExportButton />}
       {streamingState === 'full' && (
         <CloseSessionButton onSessionClose={handleSwitchToEffectsTab} />
       )}

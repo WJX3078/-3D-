@@ -4,8 +4,10 @@
 # LICENSE file in the root directory of this source tree.
 
 import contextlib
+import hashlib
 import logging
 import os
+import time
 import uuid
 from pathlib import Path
 from threading import Lock
@@ -13,7 +15,14 @@ from typing import Any, Dict, Generator, List
 
 import numpy as np
 import torch
-from app_conf import APP_ROOT, MODEL_SIZE
+from app_conf import (
+    APP_ROOT,
+    MAX_LIVE_SESSIONS,
+    MODEL_SIZE,
+    SAM2_CHECKPOINT_NAME,
+    SESSION_TTL_SECONDS,
+)
+from medical3d.rle import RLEMaskVolumeStore
 from inference.data_types import (
     AddMaskRequest,
     AddPointsRequest,
@@ -34,10 +43,18 @@ from inference.data_types import (
     StartSessionResponse,
 )
 from pycocotools.mask import decode as decode_masks, encode as encode_masks
-from sam2.build_sam import build_sam2_video_predictor
+from sam2.build_sam import (
+    build_sam2_video_predictor,
+    build_sam2_video_predictor_with_lora,
+)
+from reliability.session_lifecycle import select_session_ids_to_remove
 
 
 logger = logging.getLogger(__name__)
+
+
+def _session_label(session_id: str) -> str:
+    return hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:8]
 
 
 class InferenceAPI:
@@ -47,6 +64,7 @@ class InferenceAPI:
 
         self.session_states: Dict[str, Any] = {}
         self.score_thresh = 0
+        builder = build_sam2_video_predictor
 
         if MODEL_SIZE == "tiny":
             checkpoint = Path(APP_ROOT) / "checkpoints/sam2.1_hiera_tiny.pt"
@@ -58,8 +76,9 @@ class InferenceAPI:
             checkpoint = Path(APP_ROOT) / "checkpoints/sam2.1_hiera_large.pt"
             model_cfg = "configs/sam2.1/sam2.1_hiera_l.yaml"
         elif MODEL_SIZE == "custom":
-            checkpoint = Path(APP_ROOT) / "checkpoints/checkpoint_390.pt"
+            checkpoint = Path(APP_ROOT) / "checkpoints" / SAM2_CHECKPOINT_NAME
             model_cfg = "configs/sam2.1/sam2.1_hiera_l.yaml"
+            builder = build_sam2_video_predictor_with_lora
         else:  # base_plus (default)
             checkpoint = Path(APP_ROOT) / "checkpoints/sam2.1_hiera_base_plus.pt"
             model_cfg = "configs/sam2.1/sam2.1_hiera_b+.yaml"
@@ -89,9 +108,9 @@ class InferenceAPI:
             )
 
         self.device = device
-        self.predictor = build_sam2_video_predictor(
-            model_cfg, checkpoint, device=device
-        )
+        self.checkpoint = checkpoint
+        self.model_cfg = model_cfg
+        self.predictor = builder(model_cfg, checkpoint, device=device)
         self.inference_lock = Lock()
 
     def autocast_context(self):
@@ -102,6 +121,7 @@ class InferenceAPI:
 
     def start_session(self, request: StartSessionRequest) -> StartSessionResponse:
         with self.autocast_context(), self.inference_lock:
+            self.__cleanup_sessions(incoming_sessions=1)
             session_id = str(uuid.uuid4())
             # for MPS devices, we offload the video frames to CPU by default to avoid
             # memory fragmentation in MPS (which sometimes crashes the entire process)
@@ -110,14 +130,21 @@ class InferenceAPI:
                 request.path,
                 offload_video_to_cpu=offload_video_to_cpu,
             )
+            now = time.monotonic()
             self.session_states[session_id] = {
                 "canceled": False,
                 "state": inference_state,
+                "video_path": request.path,
+                "mask_store": RLEMaskVolumeStore(inference_state["num_frames"]),
+                "created_at": now,
+                "last_access": now,
             }
             return StartSessionResponse(session_id=session_id)
 
     def close_session(self, request: CloseSessionRequest) -> CloseSessionResponse:
-        is_successful = self.__clear_session_state(request.session_id)
+        with self.inference_lock:
+            is_successful = self.__clear_session_state(request.session_id)
+            self.__cleanup_sessions()
         return CloseSessionResponse(success=is_successful)
 
     def add_points(
@@ -149,6 +176,7 @@ class InferenceAPI:
             rle_mask_list = self.__get_rle_mask_list(
                 object_ids=object_ids, masks=masks_binary
             )
+            self.record_mask_response(request.session_id, frame_idx, rle_mask_list)
 
             return PropagateDataResponse(
                 frame_index=frame_idx,
@@ -173,12 +201,16 @@ class InferenceAPI:
             mask = decode_masks(rle_mask)
 
             logger.info(
-                f"add mask on frame {frame_idx} in session {session_id}: {obj_id=}, {mask.shape=}"
+                "add mask frame=%d session=%s object_id=%d shape=%s",
+                frame_idx,
+                _session_label(session_id),
+                obj_id,
+                mask.shape,
             )
             session = self.__get_session(session_id)
             inference_state = session["state"]
 
-            frame_idx, obj_ids, video_res_masks = self.model.add_new_mask(
+            frame_idx, obj_ids, video_res_masks = self.predictor.add_new_mask(
                 inference_state=inference_state,
                 frame_idx=frame_idx,
                 obj_id=obj_id,
@@ -189,6 +221,7 @@ class InferenceAPI:
             rle_mask_list = self.__get_rle_mask_list(
                 object_ids=obj_ids, masks=masks_binary
             )
+            self.record_mask_response(session_id, frame_idx, rle_mask_list)
 
             return PropagateDataResponse(
                 frame_index=frame_idx,
@@ -207,7 +240,10 @@ class InferenceAPI:
             obj_id = request.object_id
 
             logger.info(
-                f"clear inputs on frame {frame_idx} in session {session_id}: {obj_id=}"
+                "clear inputs frame=%d session=%s object_id=%d",
+                frame_idx,
+                _session_label(session_id),
+                obj_id,
             )
             session = self.__get_session(session_id)
             inference_state = session["state"]
@@ -221,6 +257,7 @@ class InferenceAPI:
             rle_mask_list = self.__get_rle_mask_list(
                 object_ids=obj_ids, masks=masks_binary
             )
+            self.record_mask_response(session_id, frame_idx, rle_mask_list)
 
             return PropagateDataResponse(
                 frame_index=frame_idx,
@@ -235,10 +272,13 @@ class InferenceAPI:
         """
         with self.autocast_context(), self.inference_lock:
             session_id = request.session_id
-            logger.info(f"clear all inputs across the video in session {session_id}")
+            logger.info(
+                "clear all inputs session=%s", _session_label(session_id)
+            )
             session = self.__get_session(session_id)
             inference_state = session["state"]
             self.predictor.reset_state(inference_state)
+            session["mask_store"].clear()
             return ClearPointsInVideoResponse(success=True)
 
     def remove_object(self, request: RemoveObjectRequest) -> RemoveObjectResponse:
@@ -248,12 +288,17 @@ class InferenceAPI:
         with self.autocast_context(), self.inference_lock:
             session_id = request.session_id
             obj_id = request.object_id
-            logger.info(f"remove object in session {session_id}: {obj_id=}")
+            logger.info(
+                "remove object session=%s object_id=%d",
+                _session_label(session_id),
+                obj_id,
+            )
             session = self.__get_session(session_id)
             inference_state = session["state"]
             new_obj_ids, updated_frames = self.predictor.remove_object(
                 inference_state, obj_id
             )
+            session["mask_store"].remove_object(obj_id)
 
             results = []
             for frame_index, video_res_masks in updated_frames:
@@ -261,6 +306,7 @@ class InferenceAPI:
                 rle_mask_list = self.__get_rle_mask_list(
                     object_ids=new_obj_ids, masks=masks
                 )
+                self.record_mask_response(session_id, frame_index, rle_mask_list)
                 results.append(
                     PropagateDataResponse(
                         frame_index=frame_index,
@@ -287,8 +333,11 @@ class InferenceAPI:
         # (we've added `autocast_context` to `gen_track_with_mask_stream` in app.py).
         with self.autocast_context(), self.inference_lock:
             logger.info(
-                f"propagate in video in session {session_id}: "
-                f"{propagation_direction=}, {start_frame_idx=}, {max_frame_num_to_track=}"
+                "propagate video session=%s direction=%s start_frame=%d max_frames=%s",
+                _session_label(session_id),
+                propagation_direction,
+                start_frame_idx,
+                max_frame_num_to_track,
             )
 
             try:
@@ -320,6 +369,9 @@ class InferenceAPI:
                         rle_mask_list = self.__get_rle_mask_list(
                             object_ids=obj_ids, masks=masks_binary
                         )
+                        self.record_mask_response(
+                            session_id, frame_idx, rle_mask_list
+                        )
 
                         yield PropagateDataResponse(
                             frame_index=frame_idx,
@@ -345,6 +397,9 @@ class InferenceAPI:
                         rle_mask_list = self.__get_rle_mask_list(
                             object_ids=obj_ids, masks=masks_binary
                         )
+                        self.record_mask_response(
+                            session_id, frame_idx, rle_mask_list
+                        )
 
                         yield PropagateDataResponse(
                             frame_index=frame_idx,
@@ -354,7 +409,9 @@ class InferenceAPI:
                 # Log upon completion (so that e.g. we can see if two propagations happen in parallel).
                 # Using `finally` here to log even when the tracking is aborted with GeneratorExit.
                 logger.info(
-                    f"propagation ended in session {session_id}; {self.__get_session_stats()}"
+                    "propagation ended session=%s; %s",
+                    _session_label(session_id),
+                    self.__get_session_stats(),
                 )
 
     def cancel_propagate_in_video(
@@ -363,6 +420,34 @@ class InferenceAPI:
         session = self.__get_session(request.session_id)
         session["canceled"] = True
         return CancelPorpagateResponse(success=True)
+
+    def record_mask_response(
+        self,
+        session_id: str,
+        frame_index: int,
+        results: List[PropagateDataValue],
+    ) -> None:
+        session = self.__get_session(session_id)
+        mask_store: RLEMaskVolumeStore = session["mask_store"]
+        for result in results:
+            mask_store.record(
+                frame_index,
+                result.object_id,
+                {"size": result.mask.size, "counts": result.mask.counts},
+            )
+
+    def get_mask_volume(self, session_id: str, object_id: int):
+        with self.inference_lock:
+            session = self.__get_session(session_id)
+            mask_store: RLEMaskVolumeStore = session["mask_store"]
+            return {
+                "volume": mask_store.volume_for_object(
+                    object_id,
+                    require_complete=True,
+                ).copy(),
+                "coverage": mask_store.coverage(object_id),
+                "video_path": session["video_path"],
+            }
 
     def __get_rle_mask_list(
         self, object_ids: List[int], masks: np.ndarray
@@ -394,21 +479,32 @@ class InferenceAPI:
     def __get_session(self, session_id: str):
         session = self.session_states.get(session_id, None)
         if session is None:
-            raise RuntimeError(
-                f"Cannot find session {session_id}; it might have expired"
-            )
+            raise RuntimeError("Cannot find the session; it might have expired")
+        session["last_access"] = time.monotonic()
         return session
+
+    def __cleanup_sessions(self, incoming_sessions: int = 0) -> None:
+        session_ids = select_session_ids_to_remove(
+            self.session_states,
+            now=time.monotonic(),
+            ttl_seconds=SESSION_TTL_SECONDS,
+            max_live_sessions=MAX_LIVE_SESSIONS,
+            incoming_sessions=incoming_sessions,
+        )
+        for session_id in session_ids:
+            self.session_states.pop(session_id, None)
+        if session_ids:
+            logger.info("cleaned %d expired or least-recently-used sessions", len(session_ids))
 
     def __get_session_stats(self):
         """Get a statistics string for live sessions and their GPU usage."""
         # print both the session ids and their video frame numbers
         live_session_strs = [
-            f"'{session_id}' ({session['state']['num_frames']} frames, "
+            f"'{_session_label(session_id)}' ({session['state']['num_frames']} frames, "
             f"{len(session['state']['obj_ids'])} objects)"
             for session_id, session in self.session_states.items()
         ]
         session_stats_str = (
-            "Test String Here - -"
             f"live sessions: [{', '.join(live_session_strs)}], GPU memory: "
             f"{torch.cuda.memory_allocated() // 1024**2} MiB used and "
             f"{torch.cuda.memory_reserved() // 1024**2} MiB reserved"
@@ -421,10 +517,15 @@ class InferenceAPI:
         session = self.session_states.pop(session_id, None)
         if session is None:
             logger.warning(
-                f"cannot close session {session_id} as it does not exist (it might have expired); "
-                f"{self.__get_session_stats()}"
+                "cannot close session=%s because it does not exist; %s",
+                _session_label(session_id),
+                self.__get_session_stats(),
             )
             return False
         else:
-            logger.info(f"removed session {session_id}; {self.__get_session_stats()}")
+            logger.info(
+                "removed session=%s; %s",
+                _session_label(session_id),
+                self.__get_session_stats(),
+            )
             return True

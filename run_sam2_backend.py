@@ -20,6 +20,10 @@ os.environ["API_URL"] = "http://localhost:7263"
 os.environ["MODEL_SIZE"] = "custom"
 os.environ["DATA_PATH"] = os.path.join(sam2_dir, "demo", "data")
 os.environ["DEFAULT_VIDEO_PATH"] = "gallery/ct_bone.mp4"
+os.environ.setdefault(
+    "SEGMENTATION_EXPORTS_PATH",
+    str(paths.PROJECT_ROOT / "output" / "segmentations"),
+)
 
 print("=" * 60)
 print("  启动 SAM2 后端")
